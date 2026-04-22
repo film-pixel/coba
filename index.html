@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="id" class="h-full">
+ <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PDF Reader</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.263.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="/_sdk/element_sdk.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Plus Jakarta Sans', sans-serif; }
+    .pdf-canvas { max-width: 100%; height: auto; display: block; margin: 0 auto; box-shadow: 0 4px 24px rgba(0,0,0,0.12); border-radius: 4px; }
+    .page-gap { margin-bottom: 16px; }
+    ::-webkit-scrollbar { width: 8px; }
+    ::-webkit-scrollbar-track { background: #1a1a2e; }
+    ::-webkit-scrollbar-thumb { background: #3a3a5c; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #4a4a6c; }
+    .fade-in { animation: fadeIn 0.4s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+    .toolbar-btn { transition: all 0.15s ease; }
+    .toolbar-btn:hover { background: rgba(255,255,255,0.12); }
+    .toolbar-btn:active { transform: scale(0.95); }
+    #content { scroll-behavior: smooth; }
+  </style>
+  <style>body { box-sizing: border-box; }</style>
+  <script src="/_sdk/data_sdk.js" type="text/javascript"></script>
+ </head>
+ <body class="h-full bg-[#0f0f23] text-white overflow-hidden">
+  <div id="app" class="h-full w-full flex flex-col">
+   <!-- Toolbar -->
+   <header class="flex items-center justify-between px-4 py-2.5 bg-[#16162a] border-b border-[#2a2a4a] shrink-0">
+    <div class="flex items-center gap-3">
+     <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center">
+      <i data-lucide="book-open" style="width:16px;height:16px;color:#0f0f23;"></i>
+     </div>
+     <h1 id="app-title" class="text-base font-semibold text-white/90">PDF Reader</h1>
+    </div>
+    <div class="flex items-center gap-1.5">
+     <!-- Page nav -->
+     <div id="page-nav" class="hidden items-center gap-1.5 mr-2">
+      <button onclick="goToPage(currentPage-1)" class="toolbar-btn p-1.5 rounded-md"><i data-lucide="chevron-left" style="width:18px;height:18px;"></i></button> <span id="page-info" class="text-xs text-white/60 min-w-[80px] text-center"></span> <button onclick="goToPage(currentPage+1)" class="toolbar-btn p-1.5 rounded-md"><i data-lucide="chevron-right" style="width:18px;height:18px;"></i></button>
+     </div><!-- Zoom -->
+     <div id="zoom-controls" class="hidden items-center gap-1">
+      <button onclick="changeZoom(-0.15)" class="toolbar-btn p-1.5 rounded-md"><i data-lucide="zoom-out" style="width:18px;height:18px;"></i></button> <span id="zoom-label" class="text-xs text-white/60 min-w-[44px] text-center">100%</span> <button onclick="changeZoom(0.15)" class="toolbar-btn p-1.5 rounded-md"><i data-lucide="zoom-in" style="width:18px;height:18px;"></i></button>
+     </div>
+     <div id="separator" class="hidden w-px h-5 bg-white/10 mx-1"></div><label class="toolbar-btn flex items-center gap-2 px-3 py-1.5 rounded-lg cursor-pointer bg-amber-500/15 text-amber-400 text-sm font-medium"> <i data-lucide="folder-open" style="width:16px;height:16px;"></i> <span>Buka PDF</span> <input type="file" accept=".pdf,application/pdf" class="hidden" onchange="handleFile(event)"> </label>
+    </div>
+   </header><!-- Content area -->
+   <main id="content" class="flex-1 overflow-auto relative">
+    <!-- Empty state -->
+    <div id="empty-state" class="absolute inset-0 flex flex-col items-center justify-center fade-in">
+     <div class="w-20 h-20 rounded-2xl bg-[#1e1e3a] flex items-center justify-center mb-5">
+      <i data-lucide="file-text" style="width:36px;height:36px;color:#f59e0b;"></i>
+     </div>
+     <p id="empty-msg" class="text-white/40 text-base mb-4">Buka file PDF untuk mulai membaca</p><label class="flex items-center gap-2 px-5 py-2.5 rounded-xl cursor-pointer bg-gradient-to-r from-amber-500 to-orange-500 text-[#0f0f23] font-semibold text-sm hover:brightness-110 transition"> <i data-lucide="upload" style="width:18px;height:18px;"></i> Pilih File PDF <input type="file" accept=".pdf,application/pdf" class="hidden" onchange="handleFile(event)"> </label>
+    </div><!-- PDF pages container -->
+    <div id="pdf-container" class="hidden p-6 pb-20"></div><!-- Loading -->
+    <div id="loading" class="hidden absolute inset-0 flex items-center justify-center bg-[#0f0f23]/80 z-10">
+     <div class="flex flex-col items-center gap-3">
+      <div class="w-10 h-10 border-3 border-amber-400 border-t-transparent rounded-full animate-spin" style="border-width:3px;"></div><span class="text-white/50 text-sm">Memuat PDF...</span>
+     </div>
+    </div>
+   </main>
+  </div>
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    let pdfDoc = null, currentPage = 1, totalPages = 0, zoom = 1.0;
+
+    const defaultConfig = {
+      app_title: 'PDF Reader',
+      empty_message: 'Buka file PDF untuk mulai membaca',
+      background_color: '#0f0f23',
+      toolbar_color: '#16162a',
+      accent_color: '#f59e0b',
+      text_color: '#ffffff',
+      surface_color: '#1e1e3a',
+      font_family: 'Plus Jakarta Sans',
+      font_size: 14
+    };
+
+    function applyConfig(config) {
+      const c = { ...defaultConfig, ...config };
+      document.getElementById('app-title').textContent = c.app_title;
+      document.getElementById('empty-msg').textContent = c.empty_message;
+
+      document.body.style.background = c.background_color;
+      document.querySelector('header').style.background = c.toolbar_color;
+
+      const font = `${c.font_family}, Plus Jakarta Sans, sans-serif`;
+      document.body.style.fontFamily = font;
+    }
+
+    window.elementSdk.init({
+      defaultConfig,
+      onConfigChange: async (config) => applyConfig(config),
+      mapToCapabilities: (config) => ({
+        recolorables: [
+          { get: () => config.background_color || defaultConfig.background_color, set: v => { config.background_color = v; window.elementSdk.setConfig({ background_color: v }); } },
+          { get: () => config.surface_color || defaultConfig.surface_color, set: v => { config.surface_color = v; window.elementSdk.setConfig({ surface_color: v }); } },
+          { get: () => config.text_color || defaultConfig.text_color, set: v => { config.text_color = v; window.elementSdk.setConfig({ text_color: v }); } },
+          { get: () => config.accent_color || defaultConfig.accent_color, set: v => { config.accent_color = v; window.elementSdk.setConfig({ accent_color: v }); } },
+          { get: () => config.toolbar_color || defaultConfig.toolbar_color, set: v => { config.toolbar_color = v; window.elementSdk.setConfig({ toolbar_color: v }); } }
+        ],
+        borderables: [],
+        fontEditable: {
+          get: () => config.font_family || defaultConfig.font_family,
+          set: v => { config.font_family = v; window.elementSdk.setConfig({ font_family: v }); }
+        },
+        fontSizeable: {
+          get: () => config.font_size || defaultConfig.font_size,
+          set: v => { config.font_size = v; window.elementSdk.setConfig({ font_size: v }); }
+        }
+      }),
+      mapToEditPanelValues: (config) => new Map([
+        ['app_title', config.app_title || defaultConfig.app_title],
+        ['empty_message', config.empty_message || defaultConfig.empty_message]
+      ])
+    });
+
+    async function handleFile(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      document.getElementById('loading').classList.remove('hidden');
+      document.getElementById('empty-state').classList.add('hidden');
+
+      try {
+        const buf = await file.arrayBuffer();
+        pdfDoc = await pdfjsLib.getDocument({ data: buf }).promise;
+        totalPages = pdfDoc.numPages;
+        currentPage = 1;
+
+        document.getElementById('page-nav').classList.remove('hidden');
+        document.getElementById('page-nav').classList.add('flex');
+        document.getElementById('zoom-controls').classList.remove('hidden');
+        document.getElementById('zoom-controls').classList.add('flex');
+        document.getElementById('separator').classList.remove('hidden');
+
+        await renderPage(currentPage);
+
+        document.getElementById('pdf-container').classList.remove('hidden');
+        document.getElementById('loading').classList.add('hidden');
+      } catch (err) {
+        document.getElementById('loading').classList.add('hidden');
+        document.getElementById('empty-state').classList.remove('hidden');
+        document.getElementById('empty-msg').textContent = 'Gagal memuat PDF. Coba file lain.';
+      }
+    }
+
+    async function renderPage(num) {
+      const page = await pdfDoc.getPage(num);
+      const container = document.getElementById('pdf-container');
+      container.innerHTML = '';
+
+      const baseViewport = page.getViewport({ scale: 1 });
+      const containerWidth = container.clientWidth - 48;
+      const fitScale = containerWidth / baseViewport.width;
+      const viewport = page.getViewport({ scale: fitScale * zoom });
+
+      const canvas = document.createElement('canvas');
+      canvas.className = 'pdf-canvas fade-in';
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      container.appendChild(canvas);
+
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      updatePageInfo();
+      
+      // Scroll ke atas halaman dengan smooth
+      document.getElementById('content').scrollTop = 0;
+    }
+
+    function goToPage(num) {
+      if (!pdfDoc || num < 1 || num > totalPages) return;
+      currentPage = num;
+      renderPage(currentPage);
+    }
+
+    function changeZoom(delta) {
+      zoom = Math.max(0.4, Math.min(3, zoom + delta));
+      document.getElementById('zoom-label').textContent = Math.round(zoom * 100) + '%';
+      if (pdfDoc) renderPage(currentPage);
+    }
+
+    function updatePageInfo() {
+      document.getElementById('page-info').textContent = `${currentPage} / ${totalPages}`;
+    }
+
+    // Keyboard navigation
+    document.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft') goToPage(currentPage - 1);
+      if (e.key === 'ArrowRight') goToPage(currentPage + 1);
+    });
+
+    lucide.createIcons();
+  </script>
+ <script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'9f01db88a387f8e0',t:'MTc3NjgzMTg1My4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
